@@ -2,6 +2,7 @@ import argparse
 import json
 import re
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
 from html import escape
@@ -10,6 +11,8 @@ from hashlib import sha256
 from pathlib import Path
 from string import Template
 from urllib.parse import unquote, urlsplit
+from urllib.request import HTTPRedirectHandler, build_opener
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent
 TOPICS = {
@@ -51,6 +54,19 @@ TAG_ATTRIBUTES = {
     'th': {'colspan', 'rowspan', 'scope'}, 'time': {'datetime'},
 }
 IMAGE_HOSTS = {'assets.claude.com', 'www.anthropic.com', 'cdn.sanity.io'}
+PAPER_FIGURE_DIR = 'assets/paper-figures'
+PAPER_IMAGE_MIME = {'.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
+                    '.jpeg': 'image/jpeg', '.webp': 'image/webp'}
+PAPER_IMAGE_LIMIT = 12 * 1024 * 1024
+SVG_NAMESPACE = '{http://www.w3.org/2000/svg}'
+SVG_TAGS = {SVG_NAMESPACE + t for t in ('svg', 'g', 'defs', 'clipPath', 'rect', 'path', 'use')}
+SVG_HREF = '{http://www.w3.org/1999/xlink}href'
+SVG_ATTRS = set('clip-path clip-rule d data-text fill fill-opacity fill-rule height id stroke '
+                'stroke-dasharray stroke-linecap stroke-linejoin stroke-miterlimit stroke-opacity '
+                'stroke-width transform version viewBox width x y'.split()) | {SVG_HREF, 'href'}
+SVG_REFERENCE = re.compile(r'url\(#[a-zA-Z0-9_.:-]+\)\Z')
+SVG_PAINT = re.compile(r'(?:[a-zA-Z]+|#[0-9a-fA-F]{3,8}|rgb\([0-9]+(?:\.[0-9]+)?%'
+                       r'(?:,\s*[0-9]+(?:\.[0-9]+)?%){2}\))\Z')
 FEATURED = 'effective-context-engineering-for-ai-agents'
 
 
@@ -60,6 +76,7 @@ class Edition:
     content: dict
     local: bool = False
     paper: bool = False
+    paper_images: tuple[str, ...] = ()
 
 
 def require(condition, message):
@@ -114,6 +131,7 @@ def get_catalog():
             paper = row['paper']
             require(isinstance(paper, dict), f'{slug}：论文底本记录须为对象')
             require(type(paper.get('officialPdf', False)) is bool, f'{slug}：论文底本标记无效')
+            require(type(paper.get('linkOfficialPdf', True)) is bool, f'{slug}：英文 PDF 直链标记无效')
             identifier = ARXIV_ID if paper.get('officialPdf') else ARXIV_VERSIONED_ID
             require(string(paper.get('arxiv')) and identifier.fullmatch(paper['arxiv']), f'{slug}：论文版本无效')
             if 'imageArxiv' in paper:
@@ -141,7 +159,7 @@ class BodyHTML(HTMLParser):
                                  if paper_id and ARXIV_VERSIONED_ID.fullmatch(paper_id) else None)
         self.ids, self.refs = set(), set()
         self.chunks, self.stack = [], []
-        self.image_count = 0
+        self.paper_images = set()
 
     def start(self, tag, attrs):
         require(tag in BODY_TAGS, f'正文不支持 <{tag}>')
@@ -174,12 +192,13 @@ class BodyHTML(HTMLParser):
             if self.fixed_paper_images:
                 require(paper_figure, '公开论文原图须来自已核对的固定版本')
                 require('a' not in self.stack, '公开论文原图的固定版本回链由构建生成')
+                self.paper_images.add(src)
+                attrs['src'] = '../' + paper_figure_output(src)
             else:
                 require(uri.netloc in IMAGE_HOSTS or paper_figure, '图片须来自官方域名或本篇论文的固定版本')
             require(string(attrs.get('alt')), '图片须有替代文字')
             require('figure' in self.stack, '官方原图须放在 <figure> 内')
             attrs.update(loading='lazy', decoding='async')
-            self.image_count += 1
         if tag == 'table':
             self.chunks.append('<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格">')
         attr_text = ''.join(f' {key}' if value is None else f' {key}="{escape(value, quote=True)}"'
@@ -288,10 +307,105 @@ def read_editions(folder, rows, kind):
                 missing = parser.refs - parser.ids
                 require(not missing, f'存在无目标的正文锚点：{", ".join(sorted(missing))}')
                 require(not parser.ids & RESERVED_IDS, '正文锚点和页面锚点冲突')
-            editions[path.stem] = Edition(edition, data, local=local, paper=is_paper)
+            editions[path.stem] = Edition(edition, data, local=local, paper=is_paper,
+                                          paper_images=tuple(sorted(parser.paper_images)) if parser else ())
         except (ValueError, TypeError, KeyError) as error:
             raise ValueError(f'{path.relative_to(ROOT)}：{error}') from error
     return editions
+
+
+def paper_figure_output(url):
+    return f'{PAPER_FIGURE_DIR}/{urlsplit(url).path.removeprefix("/html/")}'
+
+
+def validate_figure(payload, suffix, name):
+    require(0 < len(payload) <= PAPER_IMAGE_LIMIT, f'{name}：原图文件大小无效')
+    if suffix == '.png':
+        require(payload.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'), f'{name}：不是有效的 PNG 原图')
+    elif suffix in ('.jpg', '.jpeg'):
+        require(payload.startswith(b'\xff\xd8\xff') and payload.endswith(b'\xff\xd9'), f'{name}：不是有效的 JPEG 原图')
+    elif suffix == '.webp':
+        require(payload[:4] == b'RIFF' and payload[8:12] == b'WEBP'
+                and int.from_bytes(payload[4:8], 'little') + 8 == len(payload), f'{name}：不是有效的 WebP 原图')
+    else:
+        # Same-origin SVGs must be static even when opened outside an <img>.
+        text = payload.decode('utf-8')
+        require(not re.search(r'<\?(?!xml\s)|<!DOCTYPE|<!ENTITY', text, re.IGNORECASE), f'{name}：SVG 含外部声明')
+        try:
+            root = ElementTree.fromstring(text)
+        except ElementTree.ParseError as error:
+            raise ValueError(f'{name}：SVG 无效') from error
+        require(root.tag == SVG_NAMESPACE + 'svg', f'{name}：不是 SVG 原图')
+        for node in root.iter():
+            require(node.tag in SVG_TAGS and node.attrib.keys() <= SVG_ATTRS, f'{name}：SVG 含非静态元素或属性')
+            for key, value in node.attrib.items():
+                if key in (SVG_HREF, 'href'):
+                    require(node.tag == SVG_NAMESPACE + 'use' and value.startswith('#') and ANCHOR.fullmatch(value[1:]),
+                            f'{name}：SVG 引用了外部资源')
+                elif key in ('fill', 'stroke', 'clip-path'):
+                    require(SVG_PAINT.fullmatch(value) or SVG_REFERENCE.fullmatch(value),
+                            f'{name}：SVG 绘图属性不是颜色或本地引用')
+
+
+class NoFigureRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def download_figure(url):
+    suffix = Path(urlsplit(url).path).suffix
+    with build_opener(NoFigureRedirect()).open(url, timeout=15) as response:
+        require(response.status == 200 and response.url == url and
+                response.headers.get_content_type() == PAPER_IMAGE_MIME[suffix], f'{url}：原图响应类型或地址不一致')
+        payload = response.read(PAPER_IMAGE_LIMIT + 1)
+    validate_figure(payload, suffix, url)
+    return payload
+
+
+def paper_figure_files(urls, source, *, fetch=False):
+    """Only copy byte-verified figures actually referenced by licensed editions."""
+    groups = {}
+    for url in sorted(urls):
+        version, name = urlsplit(url).path.removeprefix('/html/').split('/', 1)
+        groups.setdefault(version, {})[name] = url
+    files = {}
+    for version, images in groups.items():
+        directory = ROOT / source / version
+        manifest = directory / 'manifest.json'
+        require(manifest.resolve() == manifest, f'{version}：原图清单或目录不能是符号链接')
+        require(fetch or manifest.is_file(), f'{version}：缺少原图清单；请先核验授权再用 --fetch-paper-figures')
+        digests = read_json(manifest) if manifest.exists() else {}
+        require(isinstance(digests, dict) and all(string(d) and SHA256.fullmatch(d) for d in digests.values()),
+                f'{version}：原图清单校验值无效')
+        missing = []
+        for name, url in images.items():
+            path = directory / name
+            require(path.resolve() == path, f'{url}：原图不能是符号链接')
+            if name not in digests:
+                require(fetch, f'{url}：原图未登记；请核对原图清单')
+                missing.append((name, url))
+                continue
+            require(path.is_file() and path.stat().st_size <= PAPER_IMAGE_LIMIT, f'{url}：原图文件缺失或过大')
+            payload = path.read_bytes()
+            require(sha256(payload).hexdigest() == digests[name], f'{url}：原图 SHA-256 不匹配')
+            validate_figure(payload, path.suffix, url)
+            files[paper_figure_output(url)] = payload
+        if missing:
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                downloaded = list(pool.map(download_figure, (url for _, url in missing)))
+            for (name, url), payload in zip(missing, downloaded):
+                path = directory / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if path.exists():
+                    require(path.is_file() and path.stat().st_size == len(payload) and path.read_bytes() == payload,
+                            f'{url}：未登记的原图文件与官方下载不一致')
+                else:
+                    with path.open('xb') as target:
+                        target.write(payload)
+                digests[name] = sha256(payload).hexdigest()
+                files[paper_figure_output(url)] = payload
+            manifest.write_text(json.dumps(digests, sort_keys=True, indent=2) + '\n', encoding='utf-8')
+    return files
 
 
 def template(name):
@@ -352,8 +466,11 @@ def paper_record(row, edition):
                        f'{escape(record["scope"])}</p>')
         if not paper.get('officialPdf'):
             source = f'<a href="https://arxiv.org/abs/{ref}">{source}</a>'
-            pdf = (f'<a class="paper-pdf" href="https://arxiv.org/pdf/{ref}" target="_blank" '
-                   'rel="noopener noreferrer">查看对应版本的英文 PDF <span aria-hidden="true">↗</span></a>')
+            if paper.get('linkOfficialPdf', True):
+                pdf = (f'<a class="paper-pdf" href="https://arxiv.org/pdf/{ref}" target="_blank" '
+                       'rel="noopener noreferrer">查看对应版本的英文 PDF <span aria-hidden="true">↗</span></a>')
+        if edition.paper_images:
+            attribution += '<p><strong>原图：</strong>按已核对的官方版本原样站内显示；每幅图下保留官方回链。</p>'
     elif 'pdfSha256' in paper:
         pdf = (f'<a class="paper-pdf" href="../{paper_pdf_path(row["slug"])}" target="_blank" '
                'rel="noopener">打开本地英文 PDF · 对照图表页码 <span aria-hidden="true">↗</span></a>')
@@ -467,8 +584,9 @@ def render_article(page, row, edition, editions, banner):
                            toc='\n'.join(contents), sections='\n'.join(sections))
 
 
-def build(preview=False, check=False, *, candidate=False):
+def build(preview=False, check=False, *, candidate=False, fetch_paper_figures=False):
     require(not (preview and candidate), '本机校对版与本地发布候选不能同时构建')
+    require(not fetch_paper_figures or not (preview or check), '抓取原图不能和 --preview 或 --check 同时使用')
     if preview:
         output, label = 'preview', '本机校对版'
     elif candidate:
@@ -485,6 +603,15 @@ def build(preview=False, check=False, *, candidate=False):
     drafts = read_editions('drafts', rows, 'draft') if preview else {}
     paper_drafts = read_editions('drafts/papers', rows, 'paper') if preview else {}
     papers = published_papers | candidates | paper_drafts
+    figure_urls = {url for edition in papers.values() for url in edition.paper_images}
+    published_urls = figure_urls & {url for edition in published_papers.values() for url in edition.paper_images}
+    figure_files = paper_figure_files(published_urls, PAPER_FIGURE_DIR, fetch=fetch_paper_figures)
+    if candidate:
+        figure_files.update(paper_figure_files(figure_urls - published_urls, 'drafts/paper-figures',
+                                               fetch=fetch_paper_figures))
+    if fetch_paper_figures:
+        print(f'已核验 {len(figure_files)} 个官方原图文件；未生成站点。')
+        return
     base, index, article = (template(name) for name in ('layout', 'index', 'article'))
     catalog_rows, pages, local_pdfs = [], {}, {}
     counts = {'total': len(rows), 'readable': 0, 'full': 0, 'abstract-full': 0,
@@ -553,9 +680,9 @@ def build(preview=False, check=False, *, candidate=False):
             target = destination / 'assets' / name
             target.parent.mkdir(exist_ok=True)
             shutil.copyfile(ROOT / 'assets' / name, target)
-        for name, payload in local_pdfs.items():
+        for name, payload in (figure_files | local_pdfs).items():
             target = destination / name
-            target.parent.mkdir(exist_ok=True)
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(payload)
         (destination / '.nojekyll').touch()
     print(f'{label}{"校验" if check else "构建"}完成：'
@@ -574,9 +701,10 @@ def main():
     mode.add_argument('--preview', action='store_true', help='生成仅供本机阅读的校对版')
     mode.add_argument('--candidate', action='store_true', help='从 drafts/paper-candidates 加载待审论文，生成 build/candidate')
     parser.add_argument('--check', action='store_true', help='校验输入和模板而不写文件')
+    parser.add_argument('--fetch-paper-figures', action='store_true', help='抓取已授权的固定版原图并记录校验值，不构建站点')
     args = parser.parse_args()
     try:
-        build(args.preview, args.check, candidate=args.candidate)
+        build(args.preview, args.check, candidate=args.candidate, fetch_paper_figures=args.fetch_paper_figures)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f'构建失败：{error}\n')
 
