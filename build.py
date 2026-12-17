@@ -326,6 +326,15 @@ def paper_pdf_path(slug):
     return f'paper-sources/{slug}.pdf'
 
 
+def read_local_paper_pdf(slug, expected_digest):
+    original = ROOT / 'drafts' / paper_pdf_path(slug)
+    require(original.is_file() and not original.is_symlink(), f'{slug}：本地论文 PDF 不存在')
+    payload = original.read_bytes()
+    require(payload.startswith(b'%PDF-') and sha256(payload).hexdigest() == expected_digest,
+            f'{slug}：本地论文 PDF 与已核对的底本不一致')
+    return payload
+
+
 def paper_record(row, edition):
     if not edition.paper:
         return ''
@@ -354,20 +363,23 @@ def paper_record(row, edition):
             f'<p><strong>翻译范围：</strong>{escape(edition.content["coverage"])}</p>{pdf}</aside>')
 
 
-def preview_banner(preview):
+def preview_banner(preview, *, candidate=False):
+    if candidate:
+        return ('<div class="preview-band"><strong>本地发布候选</strong>'
+                '<span>按公开版规则生成，尚待确认；不是 GitHub Pages 当前发布内容。</span></div>')
     if not preview:
         return ''
     return ('<div class="preview-band"><strong>本机校对版</strong>'
             '<span>包含未获公开转载许可的校对稿，不是 GitHub Pages 发布内容。</span></div>')
 
 
-def layout(base, title, description, content, preview, article=False):
+def layout(base, title, description, content, noindex, article=False):
     root = '../' if article else './'
     nav = (f'<a href="{root}index.html#catalog">文章目录</a><a class="nav-source" href="#contents">本文目录</a>'
            if article else '<a href="#catalog">文章目录</a><a class="nav-source" '
            'href="https://github.com/fengwei0001/Agent_blog">GitHub <span aria-hidden="true">↗</span></a>')
     return base.substitute(title=escape(title), description=escape(description, quote=True),
-                           robots='<meta name="robots" content="noindex, nofollow">' if preview else '',
+                           robots='<meta name="robots" content="noindex, nofollow">' if noindex else '',
                            root=root, page_class='article-page' if article else 'index-page', nav=nav, content=content)
 
 
@@ -410,7 +422,7 @@ def render_row(n, row, editions):
             f'<div class="entry-actions">{"".join(links)}</div></li>')
 
 
-def render_article(page, row, edition, editions, preview):
+def render_article(page, row, edition, editions, banner):
     data, kind = edition.content, edition.kind
     status = display_kind(row, edition)
     rights = ''
@@ -446,7 +458,7 @@ def render_article(page, row, edition, editions, preview):
         body = (''.join(f'<p>{escape(p)}</p>' for p in section['paragraphs']) if kind == 'note' else section['html'])
         sections.append(f'<section id="{ident}" tabindex="-1"><h2>{title}</h2>{body}</section>')
     home = '../index.html?edition=paper#catalog' if edition.paper else '../index.html#catalog'
-    return page.substitute(home=home, preview_banner=preview_banner(preview),
+    return page.substitute(home=home, preview_banner=banner,
                            topic=TOPICS[row['topic']], badge=badge(status),
                            title=escape(data['title']), original_title=escape(data['originalTitle']),
                            date=day(data), rights=rights, source=escape(row['source'], quote=True),
@@ -455,21 +467,31 @@ def render_article(page, row, edition, editions, preview):
                            toc='\n'.join(contents), sections='\n'.join(sections))
 
 
-def build(preview=False, check=False):
+def build(preview=False, check=False, *, candidate=False):
+    require(not (preview and candidate), '本机校对版与本地发布候选不能同时构建')
+    if preview:
+        output, label = 'preview', '本机校对版'
+    elif candidate:
+        output, label = 'candidate', '本地发布候选'
+    else:
+        output, label = 'public', '公开版'
+    banner = preview_banner(preview, candidate=candidate)
     rows = get_catalog()
     notes = read_editions('notes', rows, 'note')
     translations = read_editions('translations', rows, 'translation')
     published_papers = read_editions('translations/papers', rows, 'paper-translation')
+    candidates = read_editions('drafts/paper-candidates', rows, 'paper-translation') if candidate else {}
+    require(not candidate or candidates, '没有可预览的论文候选稿（drafts/paper-candidates）')
     drafts = read_editions('drafts', rows, 'draft') if preview else {}
     paper_drafts = read_editions('drafts/papers', rows, 'paper') if preview else {}
-    papers = published_papers | paper_drafts
+    papers = published_papers | candidates | paper_drafts
     base, index, article = (template(name) for name in ('layout', 'index', 'article'))
     catalog_rows, pages, local_pdfs = [], {}, {}
     counts = {'total': len(rows), 'readable': 0, 'full': 0, 'abstract-full': 0,
               'excerpt': 0, 'notes': len(notes), 'local': len(drafts), 'paper-full': 0, 'paper-excerpt': 0}
     featured = next((row for row in rows if row['slug'] == FEATURED), rows[0])
-    if not preview and published_papers:
-        featured = next(row for row in rows if row['slug'] in published_papers)
+    if not preview and papers:
+        featured = next(row for row in rows if row['slug'] in papers)
     for n, row in enumerate(rows, 1):
         slug = row['slug']
         translation = drafts.get(slug) or translations.get(slug)
@@ -477,23 +499,20 @@ def build(preview=False, check=False):
         editions = [value for value in (paper, translation, notes.get(slug)) if value is not None]
         if paper:
             counts[display_kind(row, paper)] += 1
-            if paper.local and 'pdfSha256' in row['paper']:
-                pdf_name = paper_pdf_path(slug)
-                original = ROOT / 'drafts' / pdf_name
-                require(original.is_file() and not original.is_symlink(), f'{slug}：本地论文 PDF 不存在')
-                payload = original.read_bytes()
-                require(payload.startswith(b'%PDF-') and sha256(payload).hexdigest() == row['paper']['pdfSha256'],
-                        f'{slug}：本地论文 PDF 与已核对的底本不一致')
-                local_pdfs[pdf_name] = payload
+            digest = row['paper'].get('pdfSha256')
+            if digest and (paper.local or slug in candidates):
+                payload = read_local_paper_pdf(slug, digest)
+                if paper.local:
+                    local_pdfs[paper_pdf_path(slug)] = payload
         if editions:
             counts['readable'] += 1
         if translation:
             counts['excerpt' if translation.kind == 'excerpt' else display_kind(row, translation)] += 1
         catalog_rows.append(render_row(n, row, editions))
         for edition in editions:
-            content = render_article(article, row, edition, editions, preview)
+            content = render_article(article, row, edition, editions, banner)
             pages[href_for(slug, edition)] = layout(base, edition.content['title'] + '｜Anthropic 研究译读',
-                                                     edition.content['description'], content, preview, True)
+                                                     edition.content['description'], content, preview or candidate, True)
     key = featured['slug']
     feature = papers.get(key) or drafts.get(key) or translations.get(key) or notes.get(key)
     feature_values = dict(featured_title=escape((feature.content if feature else featured)['title']),
@@ -515,15 +534,15 @@ def build(preview=False, check=False):
             f'<option value="{kind}">{LABELS[kind]}</option>' for kind in paper_kinds if counts[kind])
         catalog_description = ('按原始书单排列。含论文译稿的条目可切换论文译稿、官网摘要和原创导读。' if preview
                                else '按原始书单排列。已核实许可的论文译稿单独收录，可与原创导读对照阅读。')
-    content = index.substitute(preview_banner=preview_banner(preview), total=counts['total'], note_count=counts['notes'],
+    content = index.substitute(preview_banner=banner, total=counts['total'], note_count=counts['notes'],
                                full_count=counts['full'], excerpt_count=counts['excerpt'], entries='\n'.join(catalog_rows),
                                abstract_summary=abstract_summary, paper_summary=paper_summary,
                                paper_options=paper_options, catalog_description=catalog_description,
                                topic_options=''.join(f'<option value="{k}">{v}</option>' for k, v in TOPICS.items()),
                                **feature_values)
-    pages['index.html'] = layout(base, 'Anthropic 研究译读｜中文文章目录', '独立 Anthropic 研究中文读本。', content, preview)
+    pages['index.html'] = layout(base, 'Anthropic 研究译读｜中文文章目录', '独立 Anthropic 研究中文读本。', content, preview or candidate)
     if not check:
-        destination = ROOT / 'build' / ('preview' if preview else 'public')
+        destination = ROOT / 'build' / output
         if destination.exists():
             shutil.rmtree(destination)
         for filename, html in pages.items():
@@ -539,7 +558,7 @@ def build(preview=False, check=False):
             target.parent.mkdir(exist_ok=True)
             target.write_bytes(payload)
         (destination / '.nojekyll').touch()
-    print(f'{"本机校对版" if preview else "公开版"}{"校验" if check else "构建"}完成：'
+    print(f'{label}{"校验" if check else "构建"}完成：'
           f'{counts["total"]} 条目录，{counts["readable"]} 篇有中文，'
           f'{counts["notes"]} 篇导读，{counts["full"]} 篇正文全译，'
           f'{counts["abstract-full"]} 篇摘要全译，{counts["excerpt"]} 篇节译'
@@ -551,11 +570,13 @@ def build(preview=False, check=False):
 
 def main():
     parser = argparse.ArgumentParser(description='构建 Anthropic 研究译读站点')
-    parser.add_argument('--preview', action='store_true', help='生成仅供本机阅读的校对版')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--preview', action='store_true', help='生成仅供本机阅读的校对版')
+    mode.add_argument('--candidate', action='store_true', help='从 drafts/paper-candidates 加载待审论文，生成 build/candidate')
     parser.add_argument('--check', action='store_true', help='校验输入和模板而不写文件')
     args = parser.parse_args()
     try:
-        build(args.preview, args.check)
+        build(args.preview, args.check, candidate=args.candidate)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f'构建失败：{error}\n')
 
