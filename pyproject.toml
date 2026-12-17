@@ -1,0 +1,6 @@
+[project]
+name = "agent-blog"
+version = "0.1.0"
+description = "面向 GitHub Pages 的 Anthropic 研究中文读本"
+requires-python = ">=3.11"
+dependencies = []

@@ -1,0 +1,28 @@
+{
+  "title": "16 个 Claude 写 C 编译器：并行之前，先把失败拆开",
+  "originalTitle": "Building a C compiler with a team of parallel Claudes",
+  "date": "2026-02-05",
+  "description": "十六个智能体用 Rust 做出能构建 Linux 的 C 编译器原型。比规模更值得读的是：如何让测试指出下一步，以及为什么通过测试还不够。",
+  "sections": [
+    {
+      "id": "parallel-bottleneck",
+      "title": "同一个卡点，多派几个助手也不会变快",
+      "paragraphs": ["16 个 Claude 实例共享代码库，用 Rust 开发 C 编译器。各自独立的失败用例适合分工，内核构建却让大家撞上同一个问题，甚至覆盖彼此的修复。想靠并行提速，得先把大任务拆成可以分别定位的故障。"]
+    },
+    {
+      "id": "diagnostic-feedback",
+      "title": "把测试做成能指明下一个动作的反馈",
+      "paragraphs": ["作者用 GCC 作对照，让新编译器先只负责部分文件，以便独立定位故障；有的错误还要按文件组合排查。短测试摘要、可检索的日志和进度记录让新会话少做重复调查，回归检查则防止修好一处又弄坏另一处。"]
+    },
+    {
+      "id": "experiment-results",
+      "title": "构建出了能启动的内核，账也要一起算",
+      "paragraphs": ["两周近两千次 Claude Code 会话，API 费用接近两万美元，产出约十万行代码。原型能为 x86、ARM 和 RISC-V 构建可启动的 Linux 6.9；x86 的 16 位启动代码仍由 GCC 编译，演示也借助了现成的汇编器和链接器。"]
+    },
+    {
+      "id": "not-production-ready",
+      "title": "能力演示不是可替换的工具链",
+      "paragraphs": ["原型能编译多种软件，却不是通用替代品，生成的代码甚至不及关闭优化的 GCC 高效。测试能显示进展，不足以证明整条工具链可以换掉。想采用类似分工，先确定哪些成果可复验、哪些仍需人工验收。"]
+    }
+  ]
+}

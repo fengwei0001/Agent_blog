@@ -1,0 +1,30 @@
+  <main id="reading" tabindex="-1">
+    <article aria-labelledby="article-title">
+      <header class="wrap article-head">
+        $preview_banner
+        <a class="back" href="$home"><span aria-hidden="true">←</span> 返回文章目录</a>
+        <div class="article-kicker"><p class="eyebrow rule">$topic</p>$badge</div>
+        <h1 id="article-title">$title</h1>
+        <p class="original-title" lang="en">$original_title</p>
+        <div class="article-meta">$date$rights<a class="source" href="$source" target="_blank" rel="noopener noreferrer">$source_label <span aria-hidden="true">↗</span></a></div>
+        <div class="article-context"><p>$edition_notice</p></div>
+        $alternate
+        $paper_details
+      </header>
+      <div class="wrap reading-layout">
+        <aside class="rail">
+          <nav id="contents" class="toc" aria-label="本文目录" tabindex="-1">
+            <p class="eyebrow">本文目录</p>
+            <ol>$toc</ol>
+          </nav>
+        </aside>
+        <div class="prose" id="article-text">
+          $sections
+          <div class="article-end">
+            <a href="$source">$source_label <span aria-hidden="true">↗</span></a>
+            <a href="$home">返回目录 <span aria-hidden="true">→</span></a>
+          </div>
+        </div>
+      </div>
+    </article>
+  </main>

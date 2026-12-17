@@ -1,0 +1,75 @@
+  <main id="reading" tabindex="-1">
+    <div class="wrap">
+      $preview_banner
+      <header class="shelf-hero">
+        <div>
+          <p class="eyebrow rule" lang="en">An independent reading archive</p>
+          <h1>Anthropic<br>研究译读</h1>
+          <p class="shelf-lead">从智能体工程、模型对齐到人机协作。<br class="wide-only">把官方博客读懂，把原文和证据留在手边。</p>
+          <a class="button primary" href="#catalog">浏览文章 <span aria-hidden="true">↓</span></a>
+        </div>
+        <aside class="featured" aria-label="推荐阅读">
+          <svg class="featured-art" viewBox="0 0 452 194" fill="none" aria-hidden="true">
+            <path d="M39 108C11 76 33 49 79 39c34-8 61-2 91-13 68-26 124 2 158 12 44 14 81 4 92 36 15 42-38 84-95 90-52 6-86-9-148 2-61 10-106-18-138-58Z" fill="#e8e5d9"/>
+            <g stroke-linejoin="round" stroke-linecap="round">
+              <path d="M26 110c53 48 129 62 220 48 96-15 181-53 182-84 1-13-17-28-44-30M49 70c22-18 54-30 90-31" stroke="#a8a18d" stroke-dasharray="3 6"/>
+              <path d="M125 43c32 1 62-1 104-5l8 104c-28 6-66 9-98 5-7-35-10-69-14-104Z" fill="#cdd4bf" stroke="#666f56" stroke-width="1.4" transform="rotate(-15 180 92)"/>
+              <path d="M109 49c33-1 61-5 96-7l7 105c-31 5-60 8-94 6-6-36-6-70-9-104Z" fill="#f8f5e9" stroke="#4f4b40" stroke-width="1.6" transform="rotate(-8 160 98)"/>
+              <path d="M127 70c18 0 36-2 58-4m-57 14c11 0 21-1 31-2m-30 25c15 0 39-2 61-4m-58 16c16 0 31-2 44-3m-42 16c9 0 25-1 38-2" stroke="#817967" stroke-width="1.6" transform="rotate(-8 160 98)"/>
+              <path d="M197 99c16-6 35-7 52-5m-8-7 8 7-10 6" stroke="#a45137" stroke-width="2"/>
+              <g transform="rotate(8 310 101)">
+                <path d="M251 44c29-2 64-2 91 1l14 18 2 82c-27 7-67 9-103 8l-4-109Z" fill="#f9f5eb" stroke="#534c3e" stroke-width="1.7"/>
+                <path d="M342 45v19l14-1" fill="#e6decc" stroke="#534c3e" stroke-width="1.4"/>
+                <path d="M266 65c12-1 31-1 53-2m-52 12c11-1 18-1 27-1m-27 57c15 0 41-1 74-4m-72 14c12 0 23 0 34-1" stroke="#807766" stroke-width="1.5"/>
+                <path d="M265 88c13-1 24-1 37-1v11l-37 .6Z" fill="#c96442"/>
+                <path d="M309 87c10-1 20-1 29-1v12l-29 .4Z" fill="#cdd4bf"/>
+                <path d="M266 106c21 0 46-1 73-3l1 13c-28 3-52 4-73 3Z" fill="#e6d9bd"/>
+                <path d="M320 43h12l-1 31-5-4-6 4V43Z" fill="#b85c41"/>
+              </g>
+              <path d="M373 38c1 8 5 12 13 13-8 2-12 6-13 14-1-8-5-12-13-14 8-1 12-5 13-13Z" fill="#c96442"/>
+              <path d="M77 123c1 7 4 10 11 11-7 1-10 5-11 12-1-7-4-11-11-12 7-1 10-4 11-11Z" fill="#747d61"/>
+              <path d="m60 78-10-4m8 12-12 1m15 7-7 6m326 37 9 1m-16 4 4 8" stroke="#9b634d" stroke-width="1.4"/>
+              <circle cx="88" cy="111" r="2" fill="#a45137"/><circle cx="365" cy="95" r="2" fill="#747d61"/><circle cx="238" cy="35" r="2" fill="#747d61"/>
+            </g>
+          </svg>
+          <div class="featured-copy">
+            <p class="eyebrow">从这里读起 · $featured_badge</p>
+            <h2><a href="$featured_url">$featured_title</a></h2>
+            <p>$featured_description</p>
+            <a class="text-action" href="$featured_url">$featured_action <span aria-hidden="true">→</span></a>
+          </div>
+        </aside>
+      </header>
+      <dl class="stats" aria-label="文库进度">
+        <div><dt>原文清单</dt><dd>$total</dd></div>
+        <div><dt>原创导读</dt><dd>$note_count</dd></div>
+        <div><dt>正文全译</dt><dd>$full_count</dd></div>
+        <div><dt>节译</dt><dd>$excerpt_count</dd></div>
+      </dl>
+      $abstract_summary
+      $paper_summary
+      <section class="catalog" id="catalog" aria-labelledby="catalog-title">
+        <div class="catalog-heading">
+          <div><p class="eyebrow rule" lang="en">The index</p><h2 id="catalog-title">文章目录</h2></div>
+          <p>$catalog_description</p>
+        </div>
+        <div class="catalog-controls" data-catalog-controls hidden>
+          <label class="search"><span>搜索文章</span><input data-search type="search" placeholder="搜索中文标题、英文或主题" autocomplete="off"></label>
+          <label><span>主题</span><select data-topic><option value="">全部主题</option>$topic_options</select></label>
+          <label><span>状态</span><select data-edition>
+            <option value="">全部状态</option>
+            <option value="readable">有中文可读</option>
+            <option value="full">正文全译</option>
+            <option value="abstract">官网摘要译文</option>
+            <option value="excerpt">博文或摘要节译</option>
+            $paper_options
+            <option value="note">原创导读</option>
+            <option value="source">仅原文</option>
+          </select></label>
+        </div>
+        <p class="result-count" data-results role="status" hidden></p>
+        <ol class="entry-list" data-entries>$entries</ol>
+        <div class="empty" data-empty hidden>没有匹配的文章。可以缩短搜索词，或清除主题及状态筛选。</div>
+      </section>
+    </div>
+  </main>
