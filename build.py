@@ -2,6 +2,8 @@ import argparse
 import json
 import re
 import shutil
+from base64 import b64decode
+from binascii import Error as Base64Error
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
@@ -58,8 +60,12 @@ PAPER_FIGURE_DIR = 'assets/paper-figures'
 PAPER_IMAGE_MIME = {'.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
                     '.jpeg': 'image/jpeg', '.webp': 'image/webp'}
 PAPER_IMAGE_LIMIT = 12 * 1024 * 1024
+PNG_HEADER = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
+PNG_END = b'\x00\x00\x00\x00IEND\xaeB`\x82'
+SVG_PNG_DATA = 'data:image/png;base64,'
+SVG_PNG_MAX_DIMENSION = 4096
 SVG_NAMESPACE = '{http://www.w3.org/2000/svg}'
-SVG_TAGS = {SVG_NAMESPACE + t for t in ('svg', 'g', 'defs', 'clipPath', 'rect', 'path', 'use')}
+SVG_TAGS = {SVG_NAMESPACE + t for t in ('svg', 'g', 'defs', 'clipPath', 'rect', 'path', 'use', 'image')}
 SVG_HREF = '{http://www.w3.org/1999/xlink}href'
 SVG_ATTRS = set('clip-path clip-rule d data-text fill fill-opacity fill-rule height id stroke '
                 'stroke-dasharray stroke-linecap stroke-linejoin stroke-miterlimit stroke-opacity '
@@ -318,10 +324,25 @@ def paper_figure_output(url):
     return f'{PAPER_FIGURE_DIR}/{urlsplit(url).path.removeprefix("/html/")}'
 
 
+def validate_inline_png(node, name):
+    href = node.get(SVG_HREF, node.get('href', ''))
+    require(len(node) == 0 and not node.text and not (SVG_HREF in node.attrib and 'href' in node.attrib)
+            and node.attrib.keys() <= {'id', 'width', 'height', 'x', 'y', SVG_HREF, 'href'}
+            and href.startswith(SVG_PNG_DATA), f'{name}：SVG 图像只能使用内嵌 PNG')
+    encoded = href[len(SVG_PNG_DATA):].translate(str.maketrans('', '', ' \t\r\n'))
+    try:
+        png = b64decode(encoded, validate=True)
+    except (Base64Error, ValueError) as error:
+        raise ValueError(f'{name}：内嵌 PNG 编码无效') from error
+    require(len(png) >= 45 and png.startswith(PNG_HEADER) and png.endswith(PNG_END)
+            and all(0 < int.from_bytes(png[i:i + 4], 'big') <= SVG_PNG_MAX_DIMENSION for i in (16, 20)),
+            f'{name}：内嵌 PNG 文件或尺寸无效')
+
+
 def validate_figure(payload, suffix, name):
     require(0 < len(payload) <= PAPER_IMAGE_LIMIT, f'{name}：原图文件大小无效')
     if suffix == '.png':
-        require(payload.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'), f'{name}：不是有效的 PNG 原图')
+        require(payload.startswith(PNG_HEADER), f'{name}：不是有效的 PNG 原图')
     elif suffix in ('.jpg', '.jpeg'):
         require(payload.startswith(b'\xff\xd8\xff') and payload.endswith(b'\xff\xd9'), f'{name}：不是有效的 JPEG 原图')
     elif suffix == '.webp':
@@ -338,6 +359,9 @@ def validate_figure(payload, suffix, name):
         require(root.tag == SVG_NAMESPACE + 'svg', f'{name}：不是 SVG 原图')
         for node in root.iter():
             require(node.tag in SVG_TAGS and node.attrib.keys() <= SVG_ATTRS, f'{name}：SVG 含非静态元素或属性')
+            if node.tag == SVG_NAMESPACE + 'image':
+                validate_inline_png(node, name)
+                continue
             for key, value in node.attrib.items():
                 if key in (SVG_HREF, 'href'):
                     require(node.tag == SVG_NAMESPACE + 'use' and value.startswith('#') and ANCHOR.fullmatch(value[1:]),
