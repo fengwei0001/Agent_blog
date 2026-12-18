@@ -13,7 +13,7 @@
   {"slug":"persona-selection-model","title":"人格选择模型","topic":"human","source":"https://www.anthropic.com/research/persona-selection-model"},
   {"slug":"ai-assistance-coding-skills","title":"AI 辅助如何影响编程技能的形成","topic":"human","source":"https://www.anthropic.com/research/AI-assistance-coding-skills"},
   {"slug":"disempowerment-patterns","title":"AI 交互中削弱用户自主性的模式","topic":"human","source":"https://www.anthropic.com/research/disempowerment-patterns"},
-  {"slug":"constitution","title":"Claude 宪章","topic":"governance","source":"https://www.anthropic.com/constitution","rights":{"label":"CC0 1.0","source":"https://www.anthropic.com/constitution","scope":"官网 CC0 声明覆盖正式宪章正文。本页收录概述前三个小节、第 03 章「遵守 Anthropic 的准则」、第 06 章「Claude 的本性」及第 07 章「结语」，不包含其他章节、网页前言、摘要、致谢或配图。","images":false}},
+  {"slug":"constitution","title":"Claude 宪章","topic":"governance","source":"https://www.anthropic.com/constitution","rights":{"label":"CC0 1.0","source":"https://www.anthropic.com/constitution","scope":"Anthropic 以 CC0 1.0 发布正式宪章。Amanda Askell 主笔，Joe Carlsmith、Chris Olah、Jared Kaplan 和 Holden Karnofsky 等作出了重要贡献。本页收录从「概述」至「结语」的七章中文译文，少数风险示例已在原处标明省译。不收录网页前言、摘要、致谢、配图或有声书。","images":false}},
   {"slug":"next-generation-constitutional-classifiers","title":"下一代宪章分类器","topic":"safety","source":"https://www.anthropic.com/research/next-generation-constitutional-classifiers"},
   {"slug":"bloom","title":"Bloom：自动化行为评估","topic":"evaluation","source":"https://www.anthropic.com/research/bloom"},
   {"slug":"prompt-injection-defenses","title":"提示词注入防御","topic":"safety","source":"https://www.anthropic.com/research/prompt-injection-defenses"},
